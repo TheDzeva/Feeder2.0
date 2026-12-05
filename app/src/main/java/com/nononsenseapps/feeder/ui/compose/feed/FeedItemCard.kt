@@ -25,7 +25,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -50,7 +53,7 @@ import coil3.size.Size
 import com.nononsenseapps.feeder.R
 import com.nononsenseapps.feeder.db.room.ID_UNSET
 import com.nononsenseapps.feeder.model.MediaImage
-import com.nononsenseapps.feeder.ui.compose.coil.RestrainedCropScaling
+import com.nononsenseapps.feeder.ui.compose.coil.RestrainedFitScaling
 import com.nononsenseapps.feeder.ui.compose.coil.rememberTintedVectorPainter
 import com.nononsenseapps.feeder.ui.compose.components.safeSemantics
 import com.nononsenseapps.feeder.ui.compose.feedarticle.wordsToReadTimeSecs
@@ -104,14 +107,31 @@ fun FeedItemCard(
                         val pixelDensity = LocalDensity.current.density
                         val contentScale =
                             remember(pixelDensity) {
-                                RestrainedCropScaling(pixelDensity)
+                                RestrainedFitScaling(pixelDensity)
                             }
-                        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                            val pixels =
-                                with(LocalDensity.current) {
-                                    val pxWidth = maxWidth.roundToPx()
-                                    Size(pxWidth, (pxWidth * 9) / 16)
+                        val initialAspectRatio =
+                            remember(image) {
+                                if ((image.width ?: 0) > 0 && (image.height ?: 0) > 0) {
+                                    image.width!!.toFloat() / image.height!!.toFloat()
+                                } else {
+                                    16.0f / 9.0f
                                 }
+                            }
+                        val aspectRatioState = remember(image) { mutableStateOf(initialAspectRatio) }
+                        var dynamicHeightPx by remember(image) { mutableStateOf<Int?>(null) }
+
+                        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                            val pxWidth = with(LocalDensity.current) { maxWidth.roundToPx() }
+                            val currentAspectRatio = aspectRatioState.value
+                            val pxHeight =
+                                dynamicHeightPx ?: run {
+                                    if ((image.width ?: 0) > 0 && (image.height ?: 0) > 0) {
+                                        (pxWidth * image.height!!) / image.width!!
+                                    } else {
+                                        (pxWidth * 9) / 16
+                                    }
+                                }
+                            val pixels = Size(pxWidth, pxHeight)
                             AsyncImage(
                                 model =
                                     ImageRequest
@@ -130,11 +150,20 @@ fun FeedItemCard(
                                 contentDescription = stringResource(id = R.string.article_image),
                                 contentScale = contentScale,
                                 alignment = Alignment.Center,
+                                onSuccess = { state ->
+                                    val loadedImage = state.result.image
+                                    val w = loadedImage.width
+                                    val h = loadedImage.height
+                                    if (w > 0 && h > 0) {
+                                        aspectRatioState.value = w.toFloat() / h.toFloat()
+                                        dynamicHeightPx = (pxWidth * h) / w
+                                    }
+                                },
                                 modifier =
                                     Modifier
                                         .clip(MaterialTheme.shapes.medium)
                                         .fillMaxWidth()
-                                        .aspectRatio(16.0f / 9.0f)
+                                        .aspectRatio(currentAspectRatio)
                                         .background(MaterialTheme.colorScheme.surfaceVariant)
                                         .safeSemantics {
                                             testTag = "card_image"
